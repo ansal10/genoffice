@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 import type {
   AiChatResponse,
+  AiListModelsResponse,
   AiSettings,
   AiStreamChunk,
   GenSparkAccountStatus,
@@ -262,6 +263,13 @@ const desktopApi: DesktopApi = {
   },
   async setAiSettings(settings) {
     await ipcRenderer.invoke(IPC_CHANNELS.aiSetSettings, settings)
+  },
+  async listAiModels(req) {
+    const result: unknown = await ipcRenderer.invoke(IPC_CHANNELS.aiListModels, req)
+    if (!isRecord(result) || typeof result.ok !== 'boolean') {
+      throw new Error('Invalid AI model list response.')
+    }
+    return result as unknown as AiListModelsResponse
   },
   async aiChat(request) {
     const result: unknown = await ipcRenderer.invoke(IPC_CHANNELS.aiChat, request)

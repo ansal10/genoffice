@@ -11,8 +11,10 @@ import {
   AiCreditsError,
   AiTimeoutError,
   defaultAiSettings,
+  listModelsForProvider,
   resolveAiSettings,
   streamForProvider,
+  type AiListModelsRequest,
   type AiSettings,
   type AiStreamChunk,
   type AiStreamRequest,
@@ -59,8 +61,6 @@ export function registerAiIpc(): void {
   ipcMain.handle('ai:get-settings', (): AiSettings => {
     const stored = readJson<Partial<AiSettings> & LegacyAiSettings>(AI_SETTINGS_PATH(), {})
     const settings = resolveAiSettings(stored, defaultAiSettings())
-    // AI features all go through Genspark (gsk login); stored settings that chose another provider are normalized back
-    settings.provider = 'genspark'
     return settings
   })
 
@@ -81,6 +81,13 @@ export function registerAiIpc(): void {
 
   ipcMain.handle('ai:set-settings', (_event, settings: AiSettings) => {
     writeJson(AI_SETTINGS_PATH(), settings)
+  })
+
+  ipcMain.handle('ai:list-models', (_event, req: AiListModelsRequest) => {
+    if (req?.provider !== 'deepseek' && req?.provider !== 'openrouter') {
+      return { ok: false, error: `Unsupported provider: ${req?.provider}`, errorCode: 'network' }
+    }
+    return listModelsForProvider({ provider: req.provider, apiKey: String(req.apiKey ?? '') })
   })
 
   ipcMain.handle('ai:stream', async (event, request: AiStreamRequest) => {
@@ -119,10 +126,25 @@ export function registerAiIpc(): void {
       send({ requestId, type: 'ping' })
     }
     try {
+      let reasoning: string | undefined
+      let pendingPhase: 'thinking' | 'responding' | undefined
+      const emit = (chunk: Omit<AiStreamChunk, 'requestId'>) => {
+        const phase = pendingPhase
+        pendingPhase = undefined
+        send({ requestId, ...chunk, ...(phase ? { phase } : {}) })
+      }
       await streamForProvider(provider, config, system, messages, tools, maxTokens, {
         signal: controller.signal,
-        onDelta: (text) => send({ requestId, type: 'delta', text }),
-        onToolCall: (toolCall) => send({ requestId, type: 'tool-call', toolCall }),
+        onDelta: (text) => emit({ type: 'delta', text }),
+        onToolCall: (toolCall) =>
+          emit({ type: 'tool-call', toolCall, ...(reasoning !== undefined ? { reasoning } : {}) }),
+        onReasoning: (text) => {
+          reasoning = text
+          emit({ type: 'delta', reasoning: text })
+        },
+        onPhase: ({ kind }) => {
+          pendingPhase = kind
+        },
         onActivity: ping,
       })
       send({ requestId, type: 'done' })

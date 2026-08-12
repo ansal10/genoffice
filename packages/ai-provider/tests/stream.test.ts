@@ -677,6 +677,167 @@ describe('streamForProvider: openai-compatible', () => {
     ).rejects.toThrow(/Base URL/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('routes openrouter to its fixed base URL', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(sseStream(['data: [DONE]'])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'openrouter',
+      { apiKey: 'k', model: 'anthropic/claude-sonnet-4' },
+      'sys',
+      [],
+      [],
+      100,
+      cb,
+    ).catch(() => {})
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://openrouter.ai/api/v1/chat/completions',
+      expect.anything(),
+    )
+  })
+
+  it('deepseek: sends reasoning_effort + thinking enabled when an effort is set', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(sseStream(['data: [DONE]'])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'deepseek',
+      { apiKey: 'k', model: 'deepseek-v4-flash', reasoningEffort: 'high' },
+      'sys',
+      [],
+      [],
+      100,
+      cb,
+    ).catch(() => {})
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>
+    expect(body.reasoning_effort).toBe('high')
+    expect(body.thinking).toEqual({ type: 'enabled' })
+  })
+
+  it('deepseek: turns thinking off explicitly when the effort is empty/off', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(sseStream(['data: [DONE]'])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'deepseek',
+      { apiKey: 'k', model: 'deepseek-v4-flash', reasoningEffort: 'off' },
+      'sys',
+      [],
+      [],
+      100,
+      cb,
+    ).catch(() => {})
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>
+    expect(body.reasoning_effort).toBeUndefined()
+    expect(body.thinking).toEqual({ type: 'disabled' })
+  })
+
+  it('openrouter: sends reasoning.effort + include_reasoning when an effort is set', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(sseStream(['data: [DONE]'])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'openrouter',
+      { apiKey: 'k', model: 'anthropic/claude-sonnet-4', reasoningEffort: 'high' },
+      'sys',
+      [],
+      [],
+      100,
+      cb,
+    ).catch(() => {})
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>
+    expect(body.reasoning).toEqual({ effort: 'high' })
+    expect(body.include_reasoning).toBe(true)
+  })
+
+  it('openrouter: omits reasoning params when the effort is empty/off', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(sseStream(['data: [DONE]'])))
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'openrouter',
+      { apiKey: 'k', model: 'anthropic/claude-sonnet-4', reasoningEffort: '' },
+      'sys',
+      [],
+      [],
+      100,
+      cb,
+    ).catch(() => {})
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>
+    expect(body.reasoning).toBeUndefined()
+    expect(body.include_reasoning).toBeUndefined()
+  })
+
+  it('includes reasoning_content on assistant messages when reasoning is set', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        okResponse(
+          sseStream([
+            'data: {"choices":[{"delta":{"content":"ok"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+          ]),
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const { cb } = collector()
+    await streamForProvider(
+      'openai',
+      { apiKey: 'k', model: 'm' },
+      'sys',
+      [
+        { role: 'user', text: 'hi' },
+        {
+          role: 'assistant',
+          text: 'first',
+          reasoning: 'chain of thought',
+          toolCalls: [{ id: 't1', name: 'n', input: {} }],
+        },
+      ],
+      [],
+      100,
+      cb,
+    )
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as {
+      messages: Array<{ role: string; reasoning_content?: string }>
+    }
+    const assistant = body.messages.find((m) => m.role === 'assistant')
+    expect(assistant?.reasoning_content).toBe('chain of thought')
+  })
+
+  it('accumulates reasoning_content deltas and emits thinking/responding phases', async () => {
+    const body = sseStream([
+      'data: {"choices":[{"delta":{"reasoning_content":"let me "}}]}',
+      'data: {"choices":[{"delta":{"reasoning_content":"think"}}]}',
+      'data: {"choices":[{"delta":{"content":"Answer"}}]}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      'data: [DONE]',
+    ])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okResponse(body)))
+    const phases: string[] = []
+    const reasoning: string[] = []
+    const deltas: string[] = []
+    await streamForProvider(
+      'deepseek',
+      { apiKey: 'k', model: 'deepseek-v4-flash', reasoningEffort: 'high' },
+      'sys',
+      [],
+      [],
+      100,
+      {
+        signal: new AbortController().signal,
+        onDelta: (t: string) => deltas.push(t),
+        onToolCall: () => {},
+        onPhase: (p: { kind: 'thinking' | 'responding' }) => phases.push(p.kind),
+        onReasoning: (t: string) => reasoning.push(t),
+      },
+    )
+    expect(reasoning.at(-1)).toBe('let me think')
+    expect(phases).toEqual(['thinking', 'responding'])
+    expect(deltas.join('')).toBe('Answer')
+  })
 })
 
 describe('streamForProvider: genspark', () => {

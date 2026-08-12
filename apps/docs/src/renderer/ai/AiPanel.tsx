@@ -67,6 +67,8 @@ interface ChatEntry {
   undelivered?: boolean
   /** the run failed because Genspark is signed out — render an inline sign-in button */
   loginRequired?: boolean
+  /** current streaming phase: 'thinking' (reasoning text), 'responding' (content), undefined (no phase info or not streaming) */
+  phase?: 'thinking' | 'responding'
   /** tool executions performed during this assistant turn */
   tools?: ToolActivity[]
   /** document state before this turn's first edit — rendered as an inline roll-back action */
@@ -415,6 +417,8 @@ export function AiPanel({
   const runToolsRef = useRef<
     Array<{ name: string; summary: string; isError?: boolean; input?: string; output?: string }>
   >([])
+  /** accumulated reasoning text of the current run (thinking-mode providers); persisted alongside the final text */
+  const runReasoningRef = useRef('')
 
   // ── Chat-history persistence ────────────────────────────────────────────
   useEffect(() => {
@@ -451,7 +455,13 @@ export function AiPanel({
           })),
         )
         // restore model context: follow-ups after reopening a file continue the previous conversation (only when the loop is idle with no history)
-        loopRef.current?.restore(msgs.map((m) => ({ role: m.role, text: m.text })))
+        loopRef.current?.restore(
+          msgs.map((m) => ({
+            role: m.role,
+            text: m.text,
+            ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+          })),
+        )
       })
       .catch(() => {
         /* history load failures are silent */
@@ -485,6 +495,7 @@ export function AiPanel({
       output?: string
     }>,
     attachments?: AttachmentMeta[],
+    reasoning?: string,
   ) => {
     const ids = chatRefIds.current
     const api = (window as Window & { projectApi?: typeof window.projectApi }).projectApi
@@ -495,6 +506,7 @@ export function AiPanel({
         chatId: ids.chatId,
         role,
         text,
+        ...(reasoning !== undefined ? { reasoning } : {}),
         ...(tools && tools.length > 0 ? { tools } : {}),
         ...(attachments && attachments.length > 0
           ? {
@@ -591,8 +603,14 @@ export function AiPanel({
           })
         },
         onTurnEnd: () => {
-          patchLastAssistant({ streaming: false })
+          patchLastAssistant({ streaming: false, phase: undefined })
           setChat((prev) => [...prev, { role: 'assistant', text: '', streaming: true }])
+        },
+        onPhase: ({ kind }) => {
+          patchLastAssistant({ phase: kind })
+        },
+        onReasoning: (text) => {
+          runReasoningRef.current = text
         },
         onDone: ({ text, cancelled, turnLimit, truncated }) => {
           // module-level t: the loop instance is created only once; the component's t goes stale with the first-render closure
@@ -605,6 +623,7 @@ export function AiPanel({
           patchLastAssistant((last) => ({
             streaming: false,
             turnLimit,
+            phase: undefined,
             text: finalText || (last.tools?.length ? last.text : tModule('aiNoReply')),
             // A stop mid-tool can leave a running placeholder behind — drop it
             tools: last.tools?.filter((tl) => !tl.running),
@@ -617,7 +636,13 @@ export function AiPanel({
           // persist outside the updater (a double-invoked updater would write history twice); tools stores the whole run's full activity.
           // Edits-only runs (tools ran, no text) persist too, or the whole turn vanishes from the restored transcript
           if (!cancelled && (finalText || runToolsRef.current.length > 0)) {
-            persistMessage('assistant', finalText, runToolsRef.current)
+            persistMessage(
+              'assistant',
+              finalText,
+              runToolsRef.current,
+              undefined,
+              runReasoningRef.current || undefined,
+            )
           }
         },
         onError: (error) => {
@@ -749,6 +774,7 @@ export function AiPanel({
     instructionRef.current = instruction
     lastInstructionRef.current = instruction
     runToolsRef.current = []
+    runReasoningRef.current = ''
     runSnapshotRef.current = null
     stickToBottomRef.current = true
     setChat((prev) => [
@@ -1025,7 +1051,13 @@ export function AiPanel({
               {entry.role === 'assistant' && !entry.text && entry.streaming ? (
                 <span className="ai-typing-row">
                   <AiTypingIndicator
-                    label={entry.tools?.length ? t('aiWorking') : t('aiThinking')}
+                    label={
+                      entry.phase === 'thinking'
+                        ? t('aiThinkingLabel')
+                        : entry.tools?.length
+                          ? t('aiWorking')
+                          : t('aiThinking')
+                    }
                   />
                 </span>
               ) : entry.role === 'assistant' ? (

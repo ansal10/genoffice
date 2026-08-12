@@ -22,6 +22,10 @@ export interface IpcStreamChunk {
   errorCode?: 'timeout' | 'credits'
   /** normalized stop reason on 'done' ('max_tokens' = cut off by the token limit) */
   stopReason?: string
+  /** accumulated reasoning text for the current turn (only when thinking is on) */
+  reasoning?: string
+  /** phase transition, emitted once per transition on the first chunk at each switch */
+  phase?: 'thinking' | 'responding'
 }
 
 /** The request forwarded to the main process to start one streaming turn. */
@@ -88,6 +92,8 @@ export function createIpcTransport<S>(options: IpcTransportOptions<S>): AgentTra
       }
       const unsubscribe = options.onStream((chunk) => {
         if (chunk.requestId !== requestId || settled) return
+        if (chunk.phase) cb.onPhase?.({ kind: chunk.phase })
+        if (chunk.reasoning !== undefined) cb.onReasoning?.(chunk.reasoning)
         if (chunk.type === 'ping') {
           armSilence()
         } else if (chunk.type === 'delta') {

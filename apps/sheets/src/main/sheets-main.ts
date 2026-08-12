@@ -54,6 +54,7 @@ import {
   AiTimeoutError,
   chatForProvider,
   defaultAiSettings,
+  listModelsForProvider,
   resolveAiSettings,
   streamForProvider,
   type AiProviderId,
@@ -87,6 +88,7 @@ import type {
 import {
   ATTACHMENT_IMAGE_EXTS,
   aiChatRequestSchema,
+  aiListModelsRequestSchema,
   aiSettingsInputSchema,
   aiStreamRequestSchema,
   workbookFileSchema,
@@ -2117,10 +2119,16 @@ export function registerSheetsAiIpc(): void {
     sessionFor(event)
     const stored = readJson<Partial<AiSettings> & LegacyAiSettings>(SETTINGS_PATH(), {})
     const settings = resolveAiSettings(stored, defaultAiSettings())
-    // AI features all go through Genspark (gsk login); legacy settings that chose
-    // another provider are reset
-    settings.provider = 'genspark'
     return settings
+  })
+
+  ipcMain.handle(IPC_CHANNELS.aiListModels, async (event, input: unknown) => {
+    sessionFor(event)
+    const req = aiListModelsRequestSchema.parse(input)
+    return listModelsForProvider({
+      provider: req.provider as AiProviderId,
+      apiKey: req.apiKey,
+    })
   })
 
   // Genspark account (gsk login state): the auth source for AI features; the
@@ -2206,10 +2214,25 @@ export function registerSheetsAiIpc(): void {
       send({ requestId, type: 'ping' })
     }
     try {
+      let reasoning: string | undefined
+      let pendingPhase: 'thinking' | 'responding' | undefined
+      const emit = (chunk: Omit<AiStreamChunk, 'requestId'>) => {
+        const phase = pendingPhase
+        pendingPhase = undefined
+        send({ requestId, ...chunk, ...(phase ? { phase } : {}) })
+      }
       await streamForProvider(provider, config, system, messages, tools, maxTokens, {
         signal: controller.signal,
-        onDelta: (text) => send({ requestId, type: 'delta', text }),
-        onToolCall: (toolCall) => send({ requestId, type: 'tool-call', toolCall }),
+        onDelta: (text) => emit({ type: 'delta', text }),
+        onToolCall: (toolCall) =>
+          emit({ type: 'tool-call', toolCall, ...(reasoning !== undefined ? { reasoning } : {}) }),
+        onReasoning: (text) => {
+          reasoning = text
+          emit({ type: 'delta', reasoning: text })
+        },
+        onPhase: ({ kind }) => {
+          pendingPhase = kind
+        },
         onActivity: ping,
       })
       send({ requestId, type: 'done' })
@@ -2309,6 +2332,7 @@ export function registerProjectIpc(): void {
         chatId: string
         role: 'user' | 'assistant'
         text: string
+        reasoning?: string
         tools?: Array<{
           name: string
           summary: string
@@ -2323,6 +2347,7 @@ export function registerProjectIpc(): void {
         role: args.role,
         text: args.text,
       }
+      if (args.reasoning !== undefined) msg.reasoning = args.reasoning
       if (args.tools) msg.tools = args.tools
       if (args.attachments) msg.attachments = args.attachments
       getSheetsProjectStore().appendChatMessage(args.projectId, args.chatId, msg)

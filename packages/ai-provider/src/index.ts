@@ -1,6 +1,9 @@
 export type {
   AiChatRequest,
   AiChatResponse,
+  AiListModelsRequest,
+  AiListModelsResponse,
+  AiModelEntry,
   AiProviderConfig,
   AiProviderId,
   AiProviderMeta,
@@ -17,6 +20,7 @@ export {
   resolveAiSettings,
 } from './providers'
 export { chatForProvider } from './chat'
+export { listModelsForProvider } from './models'
 export { AiCreditsError, sseLines, streamForProvider } from './stream'
 export type { StreamCallbacks } from './stream'
 export {

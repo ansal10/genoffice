@@ -39,9 +39,11 @@ import {
   AiTimeoutError,
   chatForProvider,
   defaultAiSettings,
+  listModelsForProvider,
   resolveAiSettings,
   streamForProvider,
   type AiChatRequest,
+  type AiListModelsRequest,
   type AiSettings,
   type AiStreamChunk,
   type AiStreamRequest,
@@ -2485,8 +2487,6 @@ export function registerAiIpc(): void {
   ipcMain.handle('ai:get-settings', (): AiSettings => {
     const stored = readJson<Partial<AiSettings> & LegacyAiSettings>(SETTINGS_PATH(), {})
     const settings = resolveAiSettings(stored, defaultAiSettings())
-    // AI features all go through Genspark (gsk login); legacy settings with another provider are reset
-    settings.provider = 'genspark'
     return settings
   })
 
@@ -2507,6 +2507,13 @@ export function registerAiIpc(): void {
 
   ipcMain.handle('ai:set-settings', (_event, settings: AiSettings) => {
     writeJson(SETTINGS_PATH(), settings)
+  })
+
+  ipcMain.handle('ai:list-models', (_event, req: AiListModelsRequest) => {
+    if (req?.provider !== 'deepseek' && req?.provider !== 'openrouter') {
+      return { ok: false, error: `Unsupported provider: ${req?.provider}`, errorCode: 'network' }
+    }
+    return listModelsForProvider({ provider: req.provider, apiKey: String(req.apiKey ?? '') })
   })
 
   ipcMain.handle('ai:stream', async (event, request: AiStreamRequest) => {
@@ -2546,10 +2553,25 @@ export function registerAiIpc(): void {
     }
     try {
       let stopReason: string | undefined
+      let reasoning: string | undefined
+      let pendingPhase: 'thinking' | 'responding' | undefined
+      const emit = (chunk: Omit<AiStreamChunk, 'requestId'>) => {
+        const phase = pendingPhase
+        pendingPhase = undefined
+        send({ requestId, ...chunk, ...(phase ? { phase } : {}) })
+      }
       await streamForProvider(provider, config, system, messages, tools, maxTokens, {
         signal: controller.signal,
-        onDelta: (text) => send({ requestId, type: 'delta', text }),
-        onToolCall: (toolCall) => send({ requestId, type: 'tool-call', toolCall }),
+        onDelta: (text) => emit({ type: 'delta', text }),
+        onToolCall: (toolCall) =>
+          emit({ type: 'tool-call', toolCall, ...(reasoning !== undefined ? { reasoning } : {}) }),
+        onReasoning: (text) => {
+          reasoning = text
+          emit({ type: 'delta', reasoning: text })
+        },
+        onPhase: ({ kind }) => {
+          pendingPhase = kind
+        },
         onActivity: ping,
         onStopReason: (reason) => {
           stopReason = reason
@@ -2728,6 +2750,7 @@ export function registerProjectIpc(): void {
         chatId: string
         role: 'user' | 'assistant'
         text: string
+        reasoning?: string
         tools?: Array<{
           name: string
           summary: string
@@ -2743,6 +2766,7 @@ export function registerProjectIpc(): void {
         role: args.role,
         text: args.text,
       }
+      if (args.reasoning !== undefined) msg.reasoning = args.reasoning
       if (args.tools) msg.tools = args.tools
       if (args.attachments) msg.attachments = args.attachments
       store.appendChatMessage(args.projectId, args.chatId, msg)

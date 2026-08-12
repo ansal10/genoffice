@@ -2,7 +2,14 @@
  * IPC interface type definitions (shared by the renderer and main processes).
  * No Electron dependency; importable from the renderer.
  */
-import type { ChatAttachment, ChatMessage, ChatMeta, ProjectSummary, TimelineEntry, ToolActivity } from './types.js'
+import type {
+  ChatAttachment,
+  ChatMessage,
+  ChatMeta,
+  ProjectSummary,
+  TimelineEntry,
+  ToolActivity,
+} from './types.js'
 
 export type { ChatAttachment, ChatMessage, ChatMeta, ProjectSummary, TimelineEntry, ToolActivity }
 
@@ -11,6 +18,8 @@ export interface AppendChatArgs {
   chatId: string
   role: 'user' | 'assistant'
   text: string
+  /** accumulated reasoning text of the turn (thinking-mode providers); echoed back on follow-up tool-call turns */
+  reasoning?: string
   tools?: ToolActivity[]
   attachments?: ChatAttachment[]
 }

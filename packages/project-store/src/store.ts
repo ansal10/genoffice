@@ -302,6 +302,7 @@ export class ProjectStore {
       const ts = msg.ts ?? nowIso()
       const record: ChatMessage = { seq, ts, role: msg.role, text: msg.text }
       if (msg.fileRef !== undefined) record.fileRef = msg.fileRef
+      if (msg.reasoning !== undefined) record.reasoning = msg.reasoning
       if (msg.tools && msg.tools.length > 0) {
         // Truncate tool inputs/outputs so one JSONL line can't blow up on a huge payload
         record.tools = msg.tools.map((t) => ({

@@ -66,8 +66,8 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
   {
     id: 'deepseek',
     label: 'DeepSeek',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
-    defaultModel: 'deepseek-chat',
+    models: ['deepseek-v4-flash', 'deepseek-v4-pro'], // V4 models (v3 aliases retired 2026-07-24)
+    defaultModel: 'deepseek-v4-flash',
     keyPlaceholder: 'sk-...',
   },
   {
@@ -76,6 +76,13 @@ export const AI_PROVIDERS: AiProviderMeta[] = [
     models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'],
     defaultModel: 'gpt-4.1-mini',
     keyPlaceholder: 'sk-...',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    models: [], // live-fetched; not hardcoded
+    defaultModel: 'anthropic/claude-sonnet-4', // verified live (exists, supports tools)
+    keyPlaceholder: 'sk-or-v1-...',
   },
   {
     id: 'custom',

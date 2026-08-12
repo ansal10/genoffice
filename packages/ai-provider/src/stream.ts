@@ -29,11 +29,37 @@ export async function* sseLines(
 export interface StreamCallbacks {
   onDelta: (text: string) => void
   onToolCall: (call: AgentToolCall) => void
+  /** phase transition within the turn (thinking → responding); first delta at each switch */
+  onPhase?: (phase: { kind: 'thinking' | 'responding' }) => void
+  /** accumulated reasoning text for the current turn (thinking-mode providers only) */
+  onReasoning?: (text: string) => void
   /** normalized stop reason ('max_tokens' when the output was cut off by the token limit) */
   onStopReason?: (reason: string) => void
   /** bytes arrived on the wire (fires per network chunk, including SSE pings; used for keepalive) */
   onActivity?: () => void
   signal: AbortSignal
+}
+
+/**
+ * Extra chat-completion body fields for thinking mode, per provider. Empty for
+ * providers without reasoning params (genspark/openai/custom/anthropic/gemini).
+ * DeepSeek turns thinking off explicitly when no effort is configured (its
+ * server default is enabled); OpenRouter omits the fields (its default is off).
+ */
+export function openAiThinkingParams(
+  config: AiProviderConfig,
+  provider?: AiProviderId,
+): Record<string, unknown> {
+  const effort = config.reasoningEffort
+  if (provider === 'deepseek') {
+    if (!effort || effort === 'off') return { thinking: { type: 'disabled' } }
+    return { reasoning_effort: effort, thinking: { type: 'enabled' } }
+  }
+  if (provider === 'openrouter') {
+    if (!effort || effort === 'off') return {}
+    return { reasoning: { effort }, include_reasoning: true }
+  }
+  return {}
 }
 
 /**
@@ -627,6 +653,10 @@ function openAiMessages(system: string, messages: AgentMessage[]): unknown[] {
       out.push({
         role: 'assistant',
         content: m.text || (hasTools ? null : '(no content)'),
+        // DeepSeek V4 (and OpenRouter, which forwards messages as-is) requires the
+        // assistant's reasoning_content to be echoed back on follow-up turns when
+        // thinking is on, or the request 400s.
+        ...(m.reasoning ? { reasoning_content: m.reasoning } : {}),
         ...(hasTools
           ? {
               tool_calls: m.toolCalls!.map((call) => ({
@@ -652,6 +682,7 @@ function emitOpenAiJsonMessage(bodyText: string, cb: StreamCallbacks): void {
     choices?: Array<{
       message?: {
         content?: string | null
+        reasoning_content?: string
         tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>
       }
       finish_reason?: string | null
@@ -666,8 +697,13 @@ function emitOpenAiJsonMessage(bodyText: string, cb: StreamCallbacks): void {
   if (msg.error) throw new Error(sseErrorText(msg.error, 'Model error'))
   const choice = msg.choices?.[0]
   let emitted = false
+  if (choice?.message?.reasoning_content) {
+    cb.onPhase?.({ kind: 'thinking' })
+    cb.onReasoning?.(choice.message.reasoning_content)
+  }
   if (choice?.message?.content) {
     emitted = true
+    if (choice.message.reasoning_content) cb.onPhase?.({ kind: 'responding' })
     cb.onDelta(choice.message.content)
   }
   const toolCalls: AgentToolCall[] = []
@@ -698,10 +734,11 @@ export async function streamOpenAiCompatible(
   tools: AgentToolDef[],
   maxTokens: number,
   cb: StreamCallbacks,
+  provider?: AiProviderId,
 ): Promise<void> {
   const wd = createStreamWatchdog(cb.signal)
   return wd.guard(() =>
-    openAiCompatibleTurn(baseUrl, config, system, messages, tools, maxTokens, cb, wd),
+    openAiCompatibleTurn(baseUrl, config, system, messages, tools, maxTokens, cb, wd, provider),
   )
 }
 
@@ -714,6 +751,7 @@ async function openAiCompatibleTurn(
   maxTokens: number,
   cb: StreamCallbacks,
   wd: StreamWatchdog,
+  provider?: AiProviderId,
 ): Promise<void> {
   const onBytes = () => {
     wd.touch()
@@ -739,6 +777,7 @@ async function openAiCompatibleTurn(
             })),
           }
         : {}),
+      ...openAiThinkingParams(config, provider),
       temperature: 0.3,
       stream: true,
     }),
@@ -759,6 +798,11 @@ async function openAiCompatibleTurn(
   let abnormalFinish: string | undefined
   let sawFinish = false
   let emitted = false
+  // thinking-mode accumulation: reasoning deltas stream before content/tool-calls;
+  // the booleans ensure each phase event fires exactly once per turn
+  let reasoningAccum = ''
+  let reasoningPhaseEmitted = false
+  let contentPhaseEmitted = false
   const flushTools = () => {
     const entries = [...pendingTools.entries()].sort(([a], [b]) => a - b)
     const lastIndex = entries.at(-1)?.[0]
@@ -787,6 +831,7 @@ async function openAiCompatibleTurn(
       choices?: Array<{
         delta?: {
           content?: string
+          reasoning_content?: string
           tool_calls?: Array<{
             index: number
             id?: string
@@ -800,11 +845,27 @@ async function openAiCompatibleTurn(
     if (event.error) throw new Error(sseErrorText(event.error, 'Model stream error'))
     const choice = event.choices?.[0]
     if (!choice) continue
+    if (choice.delta?.reasoning_content) {
+      reasoningAccum += choice.delta.reasoning_content
+      if (!reasoningPhaseEmitted) {
+        cb.onPhase?.({ kind: 'thinking' })
+        reasoningPhaseEmitted = true
+      }
+      cb.onReasoning?.(reasoningAccum)
+    }
     if (choice.delta?.content) {
       emitted = true
+      if (reasoningAccum && !contentPhaseEmitted) {
+        cb.onPhase?.({ kind: 'responding' })
+        contentPhaseEmitted = true
+      }
       cb.onDelta(choice.delta.content)
     }
     for (const tc of choice.delta?.tool_calls ?? []) {
+      if (reasoningAccum && !contentPhaseEmitted) {
+        cb.onPhase?.({ kind: 'responding' })
+        contentPhaseEmitted = true
+      }
       const pending = pendingTools.get(tc.index) ?? {
         id: tc.id ?? crypto.randomUUID(),
         name: '',
@@ -840,6 +901,7 @@ async function openAiCompatibleTurn(
 const OPENAI_COMPATIBLE_BASE_URLS: Partial<Record<AiProviderId, string>> = {
   deepseek: 'https://api.deepseek.com/v1',
   openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
 }
 
 /** route a streaming, tool-calling-capable turn by provider id */
@@ -893,6 +955,7 @@ export async function streamForProvider(
       return streamGemini(config, system, messages, tools, maxTokens, cb)
     case 'deepseek':
     case 'openai':
+    case 'openrouter':
       return streamOpenAiCompatible(
         OPENAI_COMPATIBLE_BASE_URLS[provider]!,
         config,
@@ -901,6 +964,7 @@ export async function streamForProvider(
         tools,
         maxTokens,
         cb,
+        provider,
       )
     case 'custom':
       if (!config.baseUrl) throw new Error('A custom provider requires a Base URL')

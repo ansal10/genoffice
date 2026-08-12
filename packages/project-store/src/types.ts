@@ -42,6 +42,8 @@ export interface ChatMessage {
   ts: string
   role: 'user' | 'assistant'
   text: string
+  /** accumulated reasoning text of the turn (thinking-mode providers); echoed back on follow-up tool-call turns */
+  reasoning?: string
   /** File path associated with the message */
   fileRef?: string
   /** Tool activity (with truncated inputs/outputs) */

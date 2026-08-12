@@ -881,6 +881,12 @@ export function App() {
     void window.slidesApi.getAiSettings().then(setAiSettings)
   }, [])
 
+  // Settings may change in the shell settings modal while this window is open —
+  // re-fetch when the AI panel (re)opens so provider/key/model apply without relaunching
+  useEffect(() => {
+    if (showAi) void window.slidesApi.getAiSettings().then(setAiSettings)
+  }, [showAi])
+
   // Recent files for the start screen
   useEffect(() => {
     if (slides.length === 0) void window.slidesApi.getRecentFiles().then(setRecent)

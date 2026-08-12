@@ -3763,6 +3763,7 @@ export function registerProjectIpc(): void {
         chatId: string
         role: 'user' | 'assistant'
         text: string
+        reasoning?: string
         tools?: Array<{
           name: string
           summary: string
@@ -3777,6 +3778,7 @@ export function registerProjectIpc(): void {
         role: args.role,
         text: args.text,
       }
+      if (args.reasoning !== undefined) msg.reasoning = args.reasoning
       if (args.tools) msg.tools = args.tools
       if (args.attachments) msg.attachments = args.attachments
       getSlidesProjectStore().appendChatMessage(args.projectId, args.chatId, msg)

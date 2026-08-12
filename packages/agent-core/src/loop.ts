@@ -37,6 +37,10 @@ export interface AgentLoopEvents<TSnapshot> {
   onToolExecuted?(event: ToolExecutedEvent<TSnapshot>): void
   /** a turn requested tools and they ran; the loop is going back to the model */
   onTurnEnd?(): void
+  /** model-stream phase transitions (thinking → responding); wired for the typing indicator */
+  onPhase?(phase: { kind: 'thinking' | 'responding' }): void
+  /** accumulated reasoning text of the current turn (thinking-mode providers); only when thinking is on */
+  onReasoning?(text: string): void
   onDone?(result: AgentRunResult): void
   onError?(error: string): void
 }
@@ -133,6 +137,7 @@ function messageSize(m: AgentMessage): number {
       }
     }
   }
+  if (m.role === 'assistant' && m.reasoning) n += utf8Size(m.reasoning)
   return n
 }
 
@@ -171,6 +176,8 @@ export class AgentLoop<TSnapshot = unknown> {
   private inputParseFails = 0
   private turnStopReason: string | null = null
   private turnText = ''
+  /** accumulated reasoning text of the in-flight turn (thinking-mode providers); echoed back on follow-up tool-call turns */
+  private turnReasoning = ''
   private toolCalls: AgentToolCall[] = []
   /** user message of the in-flight run; a failed run rolls it (and everything after) back out of history */
   private runUserMsg: AgentMessage | null = null
@@ -459,6 +466,7 @@ export class AgentLoop<TSnapshot = unknown> {
   private startTurn(): void {
     const generation = this.generation
     this.turnText = ''
+    this.turnReasoning = ''
     this.toolCalls = []
     this.turnStopReason = null
     // Some transports emit an extra onDone after cancel — this turn may finalize only once
@@ -478,6 +486,17 @@ export class AgentLoop<TSnapshot = unknown> {
         onToolCall: (call) => {
           if (generation !== this.generation || settled) return
           this.toolCalls.push(call)
+        },
+        onReasoning: (text) => {
+          if (generation !== this.generation || settled) return
+          this.turnReasoning = text
+          this.options.events?.onReasoning?.(text)
+        },
+        onPhase: (phase) => {
+          if (generation !== this.generation || settled) return
+          if (phase.kind === 'thinking' || phase.kind === 'responding') {
+            this.options.events?.onPhase?.({ kind: phase.kind })
+          }
         },
         onStopReason: (reason) => {
           if (generation !== this.generation || settled) return
@@ -517,7 +536,11 @@ export class AgentLoop<TSnapshot = unknown> {
       // read-only empty turns poison follow-ups just the same. onDone still
       // reports the raw turn text so app UIs keep their localized fallbacks
       // instead of surfacing this English placeholder.
-      this.history.push({ role: 'assistant', text: this.turnText || COMPLETED_VIA_TOOLS_TEXT })
+      this.history.push({
+        role: 'assistant',
+        text: this.turnText || COMPLETED_VIA_TOOLS_TEXT,
+        ...(this.turnReasoning ? { reasoning: this.turnReasoning } : {}),
+      })
       this.running = false
       this.runUserMsg = null
       events?.onDone?.({
@@ -530,7 +553,12 @@ export class AgentLoop<TSnapshot = unknown> {
       return
     }
 
-    this.history.push({ role: 'assistant', text: this.turnText, toolCalls })
+    this.history.push({
+      role: 'assistant',
+      text: this.turnText,
+      toolCalls,
+      ...(this.turnReasoning ? { reasoning: this.turnReasoning } : {}),
+    })
     const generation = this.generation
     const results: AgentToolResult[] = []
     for (const call of toolCalls) {

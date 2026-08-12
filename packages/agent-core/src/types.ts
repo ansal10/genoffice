@@ -34,7 +34,13 @@ export interface AgentImage {
 
 export type AgentMessage =
   | { role: 'user'; text: string; images?: AgentImage[] | undefined }
-  | { role: 'assistant'; text: string; toolCalls?: AgentToolCall[] | undefined }
+  | {
+      role: 'assistant'
+      text: string
+      toolCalls?: AgentToolCall[] | undefined
+      /** accumulated reasoning text of the turn (thinking-mode deltas); echoed back on follow-up tool-call turns for DeepSeek V4 / OpenRouter */
+      reasoning?: string | undefined
+    }
   | { role: 'tool'; results: AgentToolResult[] }
 
 /**
@@ -95,6 +101,8 @@ export interface AgentStreamCallbacks {
   onToolCall(call: AgentToolCall): void
   /** Phase changes within the model stream (thinking / responding / tool-input); older transports may omit this */
   onPhase?(phase: AgentPhase): void
+  /** accumulated reasoning text of the current turn (thinking-mode deltas); called only when thinking is on */
+  onReasoning?(text: string): void
   /** normalized stop reason of the turn ('max_tokens' = cut off by the token limit); transports may omit this */
   onStopReason?(reason: string): void
   onDone(): void

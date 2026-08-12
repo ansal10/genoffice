@@ -38,6 +38,8 @@ function setup(
   const cb = {
     onDelta: vi.fn(),
     onToolCall: vi.fn(),
+    onPhase: vi.fn(),
+    onReasoning: vi.fn(),
     onStopReason: vi.fn(),
     onDone: vi.fn(),
     onError: vi.fn(),
@@ -82,6 +84,23 @@ describe('createIpcTransport', () => {
     emit({ type: 'done', stopReason: 'max_tokens' })
     expect(cb.onStopReason).toHaveBeenCalledWith('max_tokens')
     expect(cb.onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('forwards reasoning and phase on chunks to onReasoning / onPhase', () => {
+    const { cb, emit } = setup()
+    emit({ type: 'delta', reasoning: 'step 1' })
+    emit({ type: 'delta', phase: 'thinking' })
+    emit({ type: 'delta', reasoning: 'step 1, step 2' })
+    expect(cb.onReasoning).toHaveBeenNthCalledWith(1, 'step 1')
+    expect(cb.onPhase).toHaveBeenNthCalledWith(1, { kind: 'thinking' })
+    expect(cb.onReasoning).toHaveBeenNthCalledWith(2, 'step 1, step 2')
+    // reasoning on a tool-call chunk also flows through
+    emit({
+      type: 'tool-call',
+      reasoning: 'step 1, step 2',
+      toolCall: { id: 'c1', name: 'n', input: {} },
+    })
+    expect(cb.onReasoning).toHaveBeenCalledTimes(3)
   })
 
   it('maps error chunks to onError with the localized fallback', () => {

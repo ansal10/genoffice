@@ -145,4 +145,24 @@ describe('chatForProvider', () => {
     )
     expect(result).toEqual({ ok: false, error: 'AI returned an empty response' })
   })
+
+  it('openrouter: hits its base URL and sends reasoning params when an effort is set', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ choices: [{ message: { content: 'ok' } }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await chatForProvider(
+      'openrouter',
+      { apiKey: 'k', model: 'anthropic/claude-sonnet-4', reasoningEffort: 'high' },
+      'sys',
+      'hi',
+    )
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://openrouter.ai/api/v1/chat/completions',
+      expect.anything(),
+    )
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>
+    expect(body.reasoning).toEqual({ effort: 'high' })
+    expect(body.include_reasoning).toBe(true)
+  })
 })

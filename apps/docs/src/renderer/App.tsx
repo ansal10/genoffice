@@ -687,6 +687,12 @@ export function App() {
     localStorage.setItem('aidocs.showAi', showAi ? '1' : '0')
   }, [showAi])
 
+  // Settings may change in the shell settings modal while this window is open —
+  // re-fetch when the AI panel (re)opens so provider/key/model apply without relaunching
+  useEffect(() => {
+    if (showAi) void window.desktop.getAiSettings().then(setSettings)
+  }, [showAi])
+
   useEffect(() => {
     localStorage.setItem('aidocs.autoSave', autoSave ? '1' : '0')
   }, [autoSave])

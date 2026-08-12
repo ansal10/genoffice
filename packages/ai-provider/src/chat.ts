@@ -1,5 +1,6 @@
 import { httpBodyDetail } from './http-error'
 import { GENSPARK_LLM_BASE_URLS, gensparkAttributionHeaders } from './providers'
+import { openAiThinkingParams } from './stream'
 import type { AiChatResponse, AiProviderConfig, AiProviderId } from './types'
 import { AI_CHAT_RESPONSE_TIMEOUT_MS, createStreamWatchdog, type StreamWatchdog } from './watchdog'
 
@@ -87,6 +88,7 @@ async function chatOpenAiCompatible(
   config: AiProviderConfig,
   system: string,
   user: string,
+  provider?: AiProviderId,
 ): Promise<AiChatResponse> {
   const response = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
@@ -102,6 +104,7 @@ async function chatOpenAiCompatible(
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
+      ...openAiThinkingParams(config, provider),
       temperature: 0.3,
     }),
   })
@@ -118,6 +121,7 @@ async function chatOpenAiCompatible(
 const OPENAI_COMPATIBLE_BASE_URLS: Partial<Record<AiProviderId, string>> = {
   deepseek: 'https://api.deepseek.com/v1',
   openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
 }
 
 /** route a one-shot (non-streaming, non-tool-calling) chat call by provider id */
@@ -147,12 +151,14 @@ export async function chatForProvider(
         return chatGemini(wd, config, system, user)
       case 'deepseek':
       case 'openai':
+      case 'openrouter':
         return chatOpenAiCompatible(
           wd,
           OPENAI_COMPATIBLE_BASE_URLS[provider]!,
           config,
           system,
           user,
+          provider,
         )
       case 'custom':
         if (!config.baseUrl)

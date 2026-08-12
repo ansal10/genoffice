@@ -78,6 +78,82 @@ describe('AgentLoop', () => {
     expect(loop.messages[1]).toEqual({ role: 'assistant', text: 'Hello, world' })
   })
 
+  it('propagates thinking/responding phases and stores reasoning on the assistant message', async () => {
+    const transport = scriptedTransport([
+      (cb) => {
+        cb.onPhase?.({ kind: 'thinking' })
+        cb.onReasoning?.('step 1')
+        cb.onReasoning?.('step 1, step 2')
+        cb.onPhase?.({ kind: 'responding' })
+        cb.onDelta('Answer')
+        cb.onDone()
+      },
+    ])
+    const onPhase = vi.fn()
+    const onReasoning = vi.fn()
+    const loop = new AgentLoop({
+      transport,
+      skill: makeSkill(),
+      events: { onPhase, onReasoning },
+    })
+    loop.run('question')
+    await flush()
+    expect(onPhase).toHaveBeenNthCalledWith(1, { kind: 'thinking' })
+    expect(onPhase).toHaveBeenNthCalledWith(2, { kind: 'responding' })
+    expect(onReasoning).toHaveBeenLastCalledWith('step 1, step 2')
+    expect(loop.messages[1]).toEqual({
+      role: 'assistant',
+      text: 'Answer',
+      reasoning: 'step 1, step 2',
+    })
+  })
+
+  it('restore carries reasoning from stored messages into the model context', async () => {
+    const transport = scriptedTransport([
+      (cb) => {
+        cb.onDelta('ok')
+        cb.onDone()
+      },
+    ])
+    const loop = new AgentLoop({ transport, skill: makeSkill() })
+    loop.restore([
+      { role: 'user', text: 'hi' },
+      { role: 'assistant', text: 'first', reasoning: 'chain of thought' },
+    ])
+    loop.run('follow up')
+    await flush()
+    expect(loop.messages[0]).toEqual({ role: 'user', text: 'hi' })
+    expect(loop.messages[1]).toEqual({
+      role: 'assistant',
+      text: 'first',
+      reasoning: 'chain of thought',
+    })
+  })
+
+  it('a tool-call turn keeps reasoning on the assistant message (echo requirement)', async () => {
+    const transport = scriptedTransport([
+      (cb) => {
+        cb.onReasoning?.('thinking about the tool')
+        cb.onToolCall({ id: 't1', name: 'do_thing', input: { a: 1 } })
+        cb.onDone()
+      },
+      (cb) => {
+        cb.onDelta('done')
+        cb.onDone()
+      },
+    ])
+    const loop = new AgentLoop({ transport, skill: makeSkill() })
+    loop.run('use the tool')
+    await flush()
+    const assistant = loop.messages.find((m) => m.role === 'assistant')
+    expect(assistant).toEqual({
+      role: 'assistant',
+      text: '',
+      toolCalls: [{ id: 't1', name: 'do_thing', input: { a: 1 } }],
+      reasoning: 'thinking about the tool',
+    })
+  })
+
   it('attaches images to the user message (and omits the field without any)', async () => {
     const transport = scriptedTransport([
       (cb) => {

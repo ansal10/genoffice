@@ -137,6 +137,25 @@ describe('appendChatMessage + loadChat', () => {
     expect(msgs[0].tools?.[0].name).toBe('write_file')
   })
 
+  it('reasoning field round-trips through appendChatMessage → JSONL → loadChat', () => {
+    store.appendChatMessage('default', 'chat1', {
+      role: 'assistant',
+      text: 'done',
+      reasoning: 'chain of thought',
+    })
+    // re-read from a fresh store instance (real disk round-trip, not just the pending buffer)
+    const store2 = new ProjectStore(tmpDir)
+    const msgs = store2.loadChat('default', 'chat1')
+    expect(msgs).toHaveLength(1)
+    expect(msgs[0].reasoning).toBe('chain of thought')
+  })
+
+  it('messages without reasoning keep the field absent', () => {
+    store.appendChatMessage('default', 'chat1', { role: 'assistant', text: 'plain' })
+    const msgs = store.loadChat('default', 'chat1')
+    expect('reasoning' in msgs[0]!).toBe(false)
+  })
+
   it('limit parameter: returns only the most recent N messages', () => {
     for (let i = 0; i < 10; i++) {
       store.appendChatMessage('default', 'chatLimit', { role: 'user', text: `msg${i}` })

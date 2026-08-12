@@ -4,6 +4,8 @@ import { ADDABLE_SHAPE_TYPES } from './shape-types'
 import type {
   AiChatRequest,
   AiChatResponse,
+  AiListModelsRequest,
+  AiListModelsResponse,
   AiSettings,
   AiStreamChunk,
   AiStreamRequest,
@@ -1731,6 +1733,7 @@ const aiProviderConfigSchema = z
     apiKey: z.string(),
     model: z.string(),
     baseUrl: z.string().optional(),
+    reasoningEffort: z.string().optional(),
   })
   .strict()
 
@@ -1779,6 +1782,7 @@ const agentMessageSchema = z.union([
       role: z.literal('assistant'),
       text: z.string(),
       toolCalls: z.array(agentToolCallSchema).optional(),
+      reasoning: z.string().optional(),
     })
     .strict(),
   z.object({ role: z.literal('tool'), results: z.array(agentToolResultSchema) }).strict(),
@@ -1800,6 +1804,13 @@ export const aiChatRequestSchema = z
     settings: aiSettingsInputSchema,
     system: z.string(),
     user: z.string(),
+  })
+  .strict()
+
+export const aiListModelsRequestSchema = z
+  .object({
+    provider: z.string().min(1),
+    apiKey: z.string().min(1),
   })
   .strict()
 
@@ -1960,6 +1971,8 @@ export interface DesktopApi {
   hasQueuedWorkbook(): Promise<boolean>
   getAiSettings(): Promise<AiSettings>
   setAiSettings(settings: AiSettings): Promise<void>
+  /// fetch the live model list for a BYOK provider, validating its API key (auth-level only)
+  listAiModels(req: AiListModelsRequest): Promise<AiListModelsResponse>
   aiChat(request: AiChatRequest): Promise<AiChatResponse>
   /// start a streaming AI call; deltas arrive via onAiStream with the same requestId
   aiStream(request: AiStreamRequest): Promise<void>

@@ -1025,6 +1025,8 @@ export function App(): React.JSX.Element {
   function runAgent(instruction: string, sentAttachments: readonly AttachmentMeta[]): void {
     const loop = agentLoopRef.current
     if (!instruction.trim() || !loop || loop.busy || runStartingRef.current) return
+    // Settings may change in the shell settings modal — re-fetch at run start so provider/key/model apply
+    void window.desktopApi.getAiSettings().then(setAiSettingsState)
     runStartingRef.current = true
     aiApplyPromisesRef.current = []
     runLastTextRef.current = ''

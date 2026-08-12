@@ -1,4 +1,5 @@
 import type { UpdateChannel } from './update-api'
+import type { AiListModelsRequest, AiListModelsResponse, AiSettings } from '@genoffice/ai-provider'
 
 /** UI language; kept self-contained here (mirrors Lang in @genoffice/i18n) */
 export type UiLanguage =
@@ -134,6 +135,12 @@ export interface HomeApi {
   cloudProjectsSync(): Promise<CloudProjectsSnapshot | null>
   /** open a cloud project (relative '/agents?id=...' URL) in the default browser */
   openCloudProject(projectUrl: string): Promise<void>
+  /** AI provider settings (shared userData/ai-settings.json; provider, per-provider key/model/reasoning effort) */
+  getAiSettings(): Promise<AiSettings>
+  /** persist AI provider settings (provider switch / validated key / model / thinking effort) */
+  setAiSettings(settings: AiSettings): Promise<void>
+  /** fetch the live model list for a BYOK provider, validating its API key (auth-level only) */
+  listAiModels(req: AiListModelsRequest): Promise<AiListModelsResponse>
 }
 
 export type CloudProjectKind = 'docs' | 'sheets' | 'slides'
